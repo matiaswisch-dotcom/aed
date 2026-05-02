@@ -1,0 +1,475 @@
+---
+title: "Informe"
+date: "2026-04-28"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+#instalar y ejecutar paquetes
+library(naniar)
+library(eph)
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(naniar)
+library(eph)
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(scales)
+library(VIM)
+library(mice)
+
+EPH_2026_1 <- get_microdata(
+  year = 2025,
+  period = 4,
+  type = "individual")
+
+EPH_2026 <- EPH_2026_1[, c("PONDERA", "CH06", "CH04", "CH12", "CH13", "CH14",
+                                "CAT_OCUP", "ESTADO", "CAT_INAC", "PP3E_TOT", "PP3F_TOT", "P47T", "P21", "TOT_P12", "ITF", "PONDII", "T_VI", "NIVEL_ED", "AGLOMERADO", "IMPUTA", "CODUSU", "NRO_HOGAR", "COMPONENTE")]
+EPH_2026 <- EPH_2026 %>%
+  mutate(
+    IMPUTA = as.numeric(IMPUTA),
+    PP3E_TOT = coalesce(PP3E_TOT, 0),
+    PP3F_TOT = coalesce(PP3F_TOT, 0))
+#Muestra la estructura del dataset
+str(EPH_2026)
+```
+
+## Explicacion de cada variable
+
+PONDERA, PONDII → dos ponderadores (individuos y el otra para ingreso individual(P47T)).
+
+CH06, CH04, CH12-CH14 → edad, sexo, variable para armar años de educacion.
+
+CAT_OCUP, ESTADO, CAT_INAC → situación laboral y categoría.
+
+PP3E_TOT, PP3F_TOT  → cantidad de horas trabajadas en ocupacion principal y secundaria.
+
+P47T, P21, Tot_p12, T_VI → ingresos (Total individual,laborales por principal ocupacion, secundaria, no labor).
+
+ITF → ingreso total familiar.
+
+NIVEL_ED → nivel educativo (distinto de años de educación "categorica").
+
+AGLOMERADO → región geográfica (aglomerado urbano).
+
+```{r}
+#COMENTARIO CANDE: ESTO NO DEBERIAMOS HACERLO UNA VEZ QUE IMPUTEMOS INGRESOS O SE HARÍA LA IMPUTACIÓN DIRECTAMENTE SOBRE ESTA VARIABLE QUE SUMA? Le sume 'EPH_2026$T_VI' porque estaba solamente T_VI. Además, me da error porque no tiene pp08j1, pp08j2 y pp08j3
+#Jose: Esto es solo una prueba, con esta formula recomponer la variable ingresos individuales totales (P47T). Se podria ver cuanto representa el ingreso laborabe, no laboralbes en el ingreso por sexo o nivel educativo.
+
+# Composition del ingreso total individual P47T
+#EPH_2026$suma_ingresos <- EPH_2026_1$P21 + EPH_2026_1$TOT_P12 +EPH_2026_1$T_VI +  #EPH_2026_1$PP08J1 +  EPH_2026_1$PP08J2 +  EPH_2026_1$PP08J3
+
+```
+
+
+```{r cars}
+#Con esto sumo la cantidad de horas trabajadas por semana
+EPH_2026 <- EPH_2026 %>% mutate(hora_trabajo = PP3F_TOT + PP3E_TOT)
+
+#Con esto sumo la cantidad de años de estudio
+EPH_2026 <- EPH_2026 %>%
+  mutate(
+    CH12 = as.numeric(CH12),
+    CH13 = as.numeric(CH13),
+    CH14 = as.numeric(CH14),
+    
+    Años_estudio = case_when(
+      CH12 == 1 ~ 0,
+      CH12 == 2 & CH13 == 1 ~ 7,
+      CH12 == 3 & CH13 == 1 ~ 9,
+      CH12 == 4 & CH13 == 1 ~ 12,
+      CH12 == 5 & CH13 == 1 ~ 12,
+      CH12 == 6 & CH13 == 1 ~ 15,
+      CH12 == 7 & CH13 == 1 ~ 17,
+      CH12 == 8 & CH13 == 1 ~ 20,
+      
+      CH12 == 2 & CH13 == 2 & !is.na(CH14) & !CH14 %in% c(99, 999) ~ CH14,
+      CH12 == 3 & CH13 == 2 & !is.na(CH14) & !CH14 %in% c(99, 999) ~ CH14,
+      CH12 == 4 & CH13 == 2 & !is.na(CH14) & !CH14 %in% c(99, 999) ~ 7 + CH14,
+      CH12 == 5 & CH13 == 2 & !is.na(CH14) & !CH14 %in% c(99, 999) ~ 9 + CH14,
+      CH12 == 6 & CH13 == 2 & !is.na(CH14) & !CH14 %in% c(99, 999) ~ 12 + CH14,
+      CH12 == 7 & CH13 == 2 & !is.na(CH14) & !CH14 %in% c(99, 999) ~ 12 + CH14,
+      CH12 == 8 & CH13 == 2 & !is.na(CH14) & !CH14 %in% c(99, 999) ~ 17 + CH14,
+      
+      TRUE ~ NA_real_
+    )
+  )
+
+```
+##Missing
+Tenemos que reconvertir los valor imputados y los -9, 9,99, 999, 9999. #COMENTARIO CANDE: ADEMAS, SE CREA NUEVO DATASET CON LAS VARIABLES QUE NO QUIERO UTILIZAR (POR QUE SE BORRARIAN??) (SI ESTA ES NUESTRA BASE VF PODRIAMOS RECODIFICAR LAS VARIABLES PARA QUE QUEDEN MÁS PROLIJAS)
+Jose, quedate tranquilo: acá no se crea ninguna variable nueva. Las variables que extraigo para armar otro dataset se usan únicamente para graficar los diagramas de pérdida, ya que presentan muchos NA por cuestiones del cuestionario (no imputables).
+```{r}
+
+EPH_2026 <- EPH_2026 %>%
+  mutate(across(where(is.numeric),
+                ~na_if(., -9))) %>%
+  mutate(across(where(is.numeric),
+                ~na_if(., 99))) %>%
+  mutate(across(where(is.numeric),
+                ~na_if(., 999))) %>%
+  mutate(across(where(is.numeric),
+                ~na_if(., 9999))) #cambia todos los 9 por NA
+
+# Cuando IMPUTA es 1 lo vuelve NA a P47T, P21, TOT_P12, T_VI, ITF
+EPH_2026 <- EPH_2026 %>%
+  mutate(
+    across(
+      c(P47T, P21, TOT_P12, T_VI, ITF),
+      ~ ifelse(!is.na(IMPUTA) & IMPUTA == 1, NA, .)))
+EPH_20262 <- EPH_2026 %>% select(-IMPUTA,-CH12,-CH13, -CH14, -hora_trabajo)
+EPH_2026 <- EPH_2026 %>% select(-IMPUTA,-CH12,-CH13, -CH14)
+```
+Antes de imputar, es clave identificar el mecanismo de pérdida de datos (MCAR, MAR o MNAR). El paquete naniar permite explorar estos patrones y aproximarse a este diagnóstico. La función mcar_test() implementa el test propuesto por Little (1988), cuya hipótesis nula (H₀) establece que los datos faltantes siguen un patrón MCAR (Missing Completely At Random), es decir, que la probabilidad de que un valor esté ausente es completamente independiente tanto de los valores observados como de los no observados.
+```{r}
+#se excluye la variable de horas trabajadas del análisis debido a que constituye la suma de otras variables incluidas, lo que introduce colinealidad perfecta y puede afectar la validez del test de MCAR.”
+mcar_test(EPH_20262)
+
+```
+Los resultados indican que la hipótesis nula de MCAR es rechazada (p < 0,05), lo que sugiere que los datos faltantes no se distribuyen de forma completamente aleatoria. Sin embargo, este test no permite distinguir entre los mecanismos MAR y MNAR, por lo que el rechazo de MCAR no implica necesariamente que el patrón sea no ignorable. Para profundizar en el diagnóstico, a continuación se grafican los patrones de missingness.
+```{r}
+
+EPH_20262 %>%
+  summarise(across(everything(), ~ mean(is.na(.x)) * 100)) %>%
+  pivot_longer(everything(),
+               names_to = "variable",
+               values_to = "pct_na") %>%
+  arrange(desc(pct_na)) %>%
+  ggplot(aes(x = reorder(variable, pct_na), y = pct_na)) +
+  geom_col() +
+  coord_flip() +
+  theme_minimal()
+```
+```{r}
+gg_miss_upset(EPH_20262)
+```
+Con ambos cuadros se observa la frecuencia y la concentracion de los valores faltantes, concentrados principalmente en las variables de ingresos. Este patrón es consistente con la bibliografía especializada (Gasparini et al., 2012; INDEC, 2009), que señala que estas variables suelen ser las más afectadas por la no respuesta en las encuestas de hogares. En este sentido, puede inferirse que el mecanismo de pérdida de datos se ubica entre MAR (Missing At Random) y NMAR (Not Missing At Random). No obstante, la literatura tiende a asumir predominantemente un esquema de no respuesta del tipo NMAR (Rosati, 2021; INDEC, 2009; Medina y Galván, 2007).
+Vamos a testear tres modelo el mas simple, el mas usado y supuestamente el mejor. 
+#Media
+Se reemplazan los valores faltantes por la media o por la moda. Es uno de los métodos más simples computacionalmente, pero, como señalan Medina y Galván (2007), aunque preserva la media, puede distorsionar otros estadísticos que describen la forma de la distribución, como la varianza, la covarianza, los cuantiles o el sesgo. Se lo considera uno de los métodos menos adecuados, por lo que se desaconseja su uso.
+ 
+#Hot-Deck
+Es el método que emplea formalmente el INDEC. Consiste en “seleccionar, dentro de la clase de imputación correspondiente, un donante al azar, entre los que presentan valores válidos, y asignar este valor válido a la celda con el valor faltante” (INDEC, 2009, p. 30). En este trabajo se buscará replicar ese procedimiento: para cada variable a imputar se definirán celdas de imputación a partir de un conjunto de variables explicativas (sexo, edad, calificación, horas trabajadas, nivel educativo, condición de actividad, aglomerado, etc.), y dentro de cada celda se seleccionará un donante al azar.
+#MICE
+MICE es un algoritmo de Imputación Múltiple (IM) que, en lugar de rellenar los valores faltantes una sola vez, genera varios conjuntos de datos completos mediante un proceso iterativo de ecuaciones encadenadas. Luego, los resultados de los análisis realizados sobre cada conjunto se combinan usando las reglas de Rubin. Esto atenúa la subestimación de la varianza y produce inferencias más fiables que los métodos de imputación simple.
+
+
+##Aca comienzo con toda la parte de imputacion y explicar cada modelo
+```{r}
+# Asegurar que las variables categóricas sean factor (para MICE y hotdeck)
+eph <- EPH_2026 %>%
+  mutate(
+    P47T = as.numeric(P47T),       #ingresos total individual
+    P47T = as.numeric(P21),        #ingresos laborales
+    CH04   = as.factor(CH04),      # sexo
+    NIVEL_ED = as.factor(NIVEL_ED),# nivel educativo
+    CAT_OCUP = as.factor(CAT_OCUP),# categoría ocupacional
+    ESTADO = as.factor(ESTADO),    # condición de actividad
+    AGLOMERADO  = as.factor(AGLOMERADO)      # aglomerado
+  )
+
+# Guardar la base original para el gráfico
+eph_original <- eph
+
+# ---------------------------------------------------------------------
+# 3. Imputación por media
+# ---------------------------------------------------------------------
+P21_media <- mean(eph$P21, na.rm = TRUE)
+eph$P21_media <- ifelse(is.na(eph$P21), P21_media, eph$P21)
+
+# ---------------------------------------------------------------------
+# 4. Imputación Hot‑Deck replicando metodología INDEC
+# ---------------------------------------------------------------------
+# Definir variables que forman las celdas de imputación (sexo, nivel educativo,
+# categoría ocupacional y aglomerado). Se puede incluir también tramos de edad.
+# La función hotdeck() de VIM selecciona un donante al azar dentro de cada celda.
+# Si hay NAs en las variables de agrupación, se descartan esos casos.
+
+eph <- eph %>%
+  mutate(
+    CH06_cat = cut(
+      CH06, 
+      breaks = c(-Inf, 12, 18, 30, 40, 65, Inf), 
+      labels = c("0-12", "13-18", "19-30", "31-40", "41-65", "+65"),
+      include.lowest = TRUE))
+
+eph_hd <- hotdeck(
+  eph,
+  variable    = "P21",
+  domain_var  = c("CH04", "CH06_cat", "NIVEL_ED", "hora_trabajo", "ESTADO", "AGLOMERADO"),
+  imp_var     = TRUE)
+
+# Renombramos la variable P47T (que en eph_hd ya está imputada) a P47T_hotdeck
+eph_hd <- eph_hd %>% 
+  rename(P21_hotdeck = P21)
+
+# Unimos la variable imputada a la base original
+eph <- eph %>% 
+  left_join(
+    eph_hd %>% select(CODUSU, NRO_HOGAR, COMPONENTE, P21_hotdeck),
+    by = c("CODUSU", "NRO_HOGAR", "COMPONENTE"))
+
+# ---------------------------------------------------------------------
+# 5. Imputación MICE (imputación múltiple con ecuaciones encadenadas)
+# ---------------------------------------------------------------------
+vars_imputar <- c("P21", "CH04", "CH06", "CAT_OCUP", "Años_estudio")
+
+imp <- mice(eph[, vars_imputar],
+            method = "pmm",   # Predictive Mean Matching
+            m      = 5,       # 5 datasets imputados
+            seed   = 2026,
+            print  = FALSE)
+
+eph$P21_mice <- complete(imp, 1)$P21
+
+# ---------------------------------------------------------------------
+# 6. Preparar datos para el gráfico comparativo
+# ---------------------------------------------------------------------
+# Valores originales completos (estándar de referencia)
+dist_original <- eph_original %>%
+  filter(!is.na(P21)) %>%
+  mutate(Metodo = "Original") %>%
+  select(Metodo, Valor = P21)
+
+# Valores imputados (solo para los que tenían originalmente NA en P47T)
+imputados <- eph %>%
+  filter(is.na(eph_original$P21)) %>%
+  select(P21_media, P21_hotdeck, P21_mice) %>%
+  pivot_longer(cols = everything(),
+               names_to = "Metodo",
+               values_to = "Valor") %>%
+  mutate(Metodo = case_when(
+    Metodo == "P21_media"   ~ "Media",
+    Metodo == "P21_hotdeck" ~ "Hot‑Deck",
+    Metodo == "P21_mice"    ~ "MICE"
+  ))
+
+# Combinar todo
+datos_grafico <- bind_rows(dist_original, imputados)
+
+# ---------------------------------------------------------------------
+# 7. Gráfico de densidades
+# ---------------------------------------------------------------------
+ggplot(datos_grafico, aes(x = Valor, fill = Metodo, color = Metodo)) +
+  geom_density(alpha = 0.25, linewidth = 1) + scale_x_log10(labels = comma) +
+  labs(
+    title = "Distribución de P21: original vs. valores imputados",
+    subtitle = "Métodos: Media, Hot‑Deck y MICE",
+    x = "Ingreso total individual (escala logarítmica)",
+    y = "Densidad",
+    fill = "Método", color = "Método"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "bottom")
+```
+
+```{r}
+# ---------------------------------------------------------------------
+# 3. Imputación por media
+# ---------------------------------------------------------------------
+media_p47t <- mean(eph$P47T, na.rm = TRUE)
+eph$P47T_media <- ifelse(is.na(eph$P47T), media_p47t, eph$P47T)
+
+# ---------------------------------------------------------------------
+# 4. Imputación Hot‑Deck replicando metodología INDEC
+# ---------------------------------------------------------------------
+# Definir variables que forman las celdas de imputación (sexo, nivel educativo,
+# categoría ocupacional y aglomerado). Se puede incluir también tramos de edad.
+# La función hotdeck() de VIM selecciona un donante al azar dentro de cada celda.
+# Si hay NAs en las variables de agrupación, se descartan esos casos.
+
+eph <- eph %>%
+  mutate(
+    CH06_cat = cut(
+      CH06, 
+      breaks = c(-Inf, 12, 18, 30, 40, 65, Inf), 
+      labels = c("0-12", "13-18", "19-30", "31-40", "41-65", "+65"),
+      include.lowest = TRUE))
+
+eph_hd <- hotdeck(
+  eph,
+  variable    = "P47T",
+  domain_var  = c("CH04", "CH06_cat", "NIVEL_ED", "hora_trabajo", "ESTADO", "AGLOMERADO"),
+  imp_var     = TRUE)
+
+# Renombramos la variable P47T (que en eph_hd ya está imputada) a P47T_hotdeck
+eph_hd <- eph_hd %>% 
+  rename(P47T_hotdeck = P47T)
+
+# Unimos la variable imputada a la base original
+eph <- eph %>% 
+  left_join(
+    eph_hd %>% select(CODUSU, NRO_HOGAR, COMPONENTE, P47T_hotdeck),
+    by = c("CODUSU", "NRO_HOGAR", "COMPONENTE"))
+
+# ---------------------------------------------------------------------
+# 5. Imputación MICE (imputación múltiple con ecuaciones encadenadas)
+# ---------------------------------------------------------------------
+vars_imputar <- c("P47T", "CH04", "CH06", "CAT_OCUP", "Años_estudio")
+
+imp <- mice(eph[, vars_imputar],
+            method = "pmm",   # Predictive Mean Matching
+            m      = 5,       # 5 datasets imputados
+            seed   = 2026,
+            print  = FALSE)
+
+eph$P47T_mice <- complete(imp, 1)$P47T
+
+# ---------------------------------------------------------------------
+# 6. Preparar datos para el gráfico comparativo
+# ---------------------------------------------------------------------
+# Valores originales completos (estándar de referencia)
+dist_original <- eph_original %>%
+  filter(!is.na(P47T)) %>%
+  mutate(Metodo = "Original") %>%
+  select(Metodo, Valor = P47T)
+
+# Valores imputados (solo para los que tenían originalmente NA en P47T)
+imputados <- eph %>%
+  filter(is.na(eph_original$P47T)) %>%
+  select(P47T_media, P47T_hotdeck, P47T_mice) %>%
+  pivot_longer(cols = everything(),
+               names_to = "Metodo",
+               values_to = "Valor") %>%
+  mutate(Metodo = case_when(
+    Metodo == "P47T_media"   ~ "Media",
+    Metodo == "P47T_hotdeck" ~ "Hot‑Deck",
+    Metodo == "P47T_mice"    ~ "MICE"
+  ))
+
+# Combinar todo
+datos_grafico <- bind_rows(dist_original, imputados)
+
+# ---------------------------------------------------------------------
+# 7. Gráfico de densidades
+# ---------------------------------------------------------------------
+ggplot(datos_grafico, aes(x = Valor, fill = Metodo, color = Metodo)) +
+  geom_density(alpha = 0.25, linewidth = 1) + scale_x_log10(labels = comma) +
+  labs(
+    title = "Distribución de P47T: original vs. valores imputados",
+    subtitle = "Métodos: Media, Hot‑Deck y MICE",
+    x = "Ingreso total individual (escala logarítmica)",
+    y = "Densidad",
+    fill = "Método", color = "Método"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "bottom")
+```
+En ambos casos, tanto el hot deck como el método MICE muestran un mejor desempeño que la imputación por media y moda. No obstante, MICE presenta una leve mejora adicional, por lo que será el método seleccionado.
+```{r}
+EPH_2026 <- eph %>%
+  select(-P21, -P47T) %>%
+  rename(
+    P21  = P21_mice,
+    P47T = P47T_mice
+  ) %>%
+  select(-matches("P21_|P47T_"), "CH06_cat")
+
+
+rm(list = setdiff(ls(), "EPH_2026"))
+```
+#Listo para analizar los outliers
+
+
+## Outliers
+Un valor atípico leve es una observación que se encuentra entre los límites interior y exterior, mientras que un valor atípico grave se encuentra más allá de ambos límites.
+```{r}
+# Vector de variables numericas
+vars_analisis <- c("CH06", "PP3E_TOT", "PP3F_TOT", "P47T", "P21", 
+                   "TOT_P12", "ITF", "PONDII", "T_VI", "Años_estudio", "hora_trabajo")
+
+# Subconjunto de datos
+resumen_var <- lapply(EPH_2026[, vars_analisis], function(x) {
+  
+  med <- median(x, na.rm = TRUE)
+  mad_val <- mad(x, constant = 1, na.rm = TRUE)
+  
+  lim_inf <- med - 3 * mad_val
+  lim_sup <- med + 3 * mad_val
+  
+  outliers <- x < lim_inf | x > lim_sup
+  
+  data.frame(
+    mediana = med,
+    MAD = mad_val,
+    limite_inferior = lim_inf,
+    limite_superior = lim_sup,
+    n_outliers = sum(outliers, na.rm = TRUE),
+    porcentaje_outliers = mean(outliers, na.rm = TRUE) * 100
+  )
+})
+
+# Unir en un solo data.frame
+resumen_var <- do.call(rbind, resumen_var)
+rownames(resumen_var) <- vars_analisis
+
+resumen_var
+
+```
+
+Una forma de identificar Outliters es la forma grafica
+
+
+```{r pressure, echo=FALSE}
+EPH_2026 %>%
+  select(PP3E_TOT, PP3F_TOT) %>%
+  pivot_longer(cols = everything(),
+               names_to = "variable",
+               values_to = "valor") %>%
+  ggplot(aes(x = variable, y = valor)) +
+  geom_boxplot(na.rm = TRUE) +
+  theme_minimal()
+```
+
+```{r}
+EPH_2026 %>%
+  select(P21, TOT_P12, T_VI) %>%
+  pivot_longer(cols = everything(),
+               names_to = "variable",
+               values_to = "valor") %>%
+  ggplot(aes(x = variable, y = valor)) +
+  geom_boxplot(na.rm = TRUE) +
+  theme_minimal()
+```
+
+```{r}
+EPH_2026 %>%
+  select(ITF, P47T) %>%
+  pivot_longer(cols = everything(),
+               names_to = "variable",
+               values_to = "valor") %>%
+  ggplot(aes(x = variable, y = valor)) +
+  geom_boxplot(na.rm = TRUE) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(EPH_2026, aes(y = Años_estudio)) +
+  geom_boxplot(na.rm = TRUE) +
+  theme_minimal()
+```
+Una forma de graficarlo de forma más clara es mediante una escala logarítmica. Esta transforma los valores originales comprimiendo las magnitudes más altas y expandiendo las más bajas, lo que permite visualizar con mayor precisión la distribución de los ingresos, reduciendo la asimetría y facilitando la comparación en términos relativos (porcentuales) en lugar de absolutos.
+ 
+```{r}
+EPH_2026 %>%
+  select(P21, TOT_P12, T_VI, ITF, P47T) %>%
+  pivot_longer(cols = everything(),
+               names_to = "variable",
+               values_to = "valor") %>%
+  filter(valor > 0) %>%
+  ggplot(aes(x = variable, y = valor)) +
+  geom_boxplot() +
+  scale_y_log10(labels = scales::comma) +
+  theme_minimal()
+```
+
+## Bibliografia
+Instituto Nacional de Estadística y Censos. (2009). Ponderación de la muestra y tratamiento de valores faltantes en las variables de ingreso en la Encuesta Permanente de Hogares (Metodología N° 15). Recuperado de https://www.santafe.gob.ar/index.php/web/content/download/80496/388462/file/eph_metodologia_15.pdf
+Gasparini, L., Cicowiez, M., y Sosa Escudero, W. (2012). Pobreza y desigualdad en América Latina. Temas Grupo Editorial.
+Rosati, G. (2021). Métodos de Machine Learning como alternativa para la imputación de datos perdidos. Estudios Del Trabajo. Revista De La Asociación Argentina De Especialistas En Estudios Del Trabajo (ASET), (61)
+Medina, F. y Galván, M. (2007). Imputación de datos: teoría y práctica". Serie Estudios Estadísticos y Prospectivos, 54, Santiago de Chile: CEPAL.
+
